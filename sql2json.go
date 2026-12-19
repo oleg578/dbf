@@ -87,7 +87,7 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		return "", errors.New("no data in values")
 	}
 	if len(columns) != len(values) {
-		return "", errors.New("columns and values length not equal")
+		return "", errors.New("columns not corresponding to values")
 	}
 
 	// Precompute isDigit results
