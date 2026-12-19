@@ -90,12 +90,6 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		return "", errors.New("columns not corresponding to values")
 	}
 
-	// Precompute isDigit results
-	isDigitResults := make([]bool, len(columns))
-	for i, col := range columns {
-		isDigitResults[i] = isDigit(col)
-	}
-
 	// Estimate buffer size more accurately
 	var estimatedSize int
 	for i, val := range values {
@@ -110,7 +104,7 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		buff.WriteString(columns[i].Name())
 		buff.WriteString(`":`)
 		if len(val) > 0 {
-			if !isDigitResults[i] {
+			if !isDigit(columns[i]) {
 				buff.Write(strconv.AppendQuote(nil, string(val)))
 			} else {
 				buff.Write(val)
