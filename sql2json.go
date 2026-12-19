@@ -105,7 +105,9 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		buff.WriteString(`":`)
 		if len(val) > 0 {
 			if !isDigit(columns[i]) {
-				buff.Write(strconv.AppendQuote(nil, string(val)))
+				buff.WriteByte('"')
+				buff.Write(val)
+				buff.WriteByte('"')
 			} else {
 				buff.Write(val)
 			}
