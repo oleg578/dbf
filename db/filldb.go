@@ -20,7 +20,7 @@ func fillExampleTable() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	q := fmt.Sprint("INSERT INTO `dummy` VALUES(?,?,?,?,?,?)")
+	q := "INSERT INTO `dummy` VALUES(?,?,?,?,?,?)"
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
