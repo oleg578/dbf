@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"dbf"
@@ -58,24 +59,22 @@ func main() {
 		valuePointers[i] = &values[i]
 	}
 	var counter int64
-	rs.Next()
-	for {
-		counter++
+	var row bytes.Buffer // reused for every row
+	for rs.Next() {
 		if err := rs.Scan(valuePointers...); err != nil {
 			log.Fatalf("fault scan: %v", err)
 		}
-		msg, errMsg := dbf.Row2Json(columns, values)
-		if errMsg != nil {
-			log.Fatalf("fault row2json: %v", errMsg)
+		row.Reset()
+		if counter > 0 {
+			row.WriteByte(',')
 		}
-		if _, err := writer.WriteString(msg); err != nil {
+		if err := dbf.WriteRowJson(&row, columns, values); err != nil {
+			log.Fatalf("fault write row json: %v", err)
+		}
+		if _, err := writer.Write(row.Bytes()); err != nil {
 			log.Fatalf("fault write row: %v", err)
 		}
-		if rs.Next() {
-			writer.WriteByte(',')
-		} else {
-			break
-		}
+		counter++
 	}
 	writer.WriteByte(']')
 	if err := rs.Err(); err != nil {

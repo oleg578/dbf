@@ -133,6 +133,8 @@ func TestWriteEscaped(t *testing.T) {
 		{"should keep multibyte characters when input is UTF-8", "Hello 世界 👋🏾", `Hello 世界 👋🏾`},
 		{"should use short escapes when they exist", "Test\n\t\r\b\f\"\\/", `Test\n\t\r\b\f\"\\\/`},
 		{"should write four hex digits when control character has no short escape", "a\x00b\x01c\x1fd\x7f", `a\u0000b\u0001c\u001fd\u007f`},
+		{"should write U+FFFD when bytes are not valid UTF-8", "a\xffb\xe4\xb8", `a\ufffdb\ufffd\ufffd`},
+		{"should keep U+FFFD when input already contains it", "a\ufffdb", "a\ufffdb"},
 		{"should escape both ends when special characters surround text", "\"a\"", `\"a\"`},
 	}
 	for _, test := range tests {
@@ -165,6 +167,87 @@ func TestRow2JsonRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRow2JsonValues(t *testing.T) {
+	tests := []struct {
+		name       string
+		columnName string
+		columnType string
+		value      sql.RawBytes
+		expected   string
+	}{
+		{"should write null when string is NULL", "v", "VARCHAR", nil, `{"v":null}`},
+		{"should write empty string when string is empty", "v", "VARCHAR", sql.RawBytes{}, `{"v":""}`},
+		{"should write null when number is NULL", "v", "BIGINT", nil, `{"v":null}`},
+		{"should write null when number is empty", "v", "BIGINT", sql.RawBytes{}, `{"v":null}`},
+		{"should write number when type is UNSIGNED TINYINT", "v", "UNSIGNED TINYINT", sql.RawBytes("5"), `{"v":5}`},
+		{"should write number when type is UNSIGNED SMALLINT", "v", "UNSIGNED SMALLINT", sql.RawBytes("5"), `{"v":5}`},
+		{"should write number when type is UNSIGNED MEDIUMINT", "v", "UNSIGNED MEDIUMINT", sql.RawBytes("5"), `{"v":5}`},
+		{"should write number when type is UNSIGNED INT", "v", "UNSIGNED INT", sql.RawBytes("5"), `{"v":5}`},
+		{"should keep all digits when UNSIGNED BIGINT is at maximum", "v", "UNSIGNED BIGINT", sql.RawBytes("18446744073709551615"), `{"v":18446744073709551615}`},
+		{"should drop leading zeros when DECIMAL is ZEROFILL", "v", "DECIMAL", sql.RawBytes("000001.50"), `{"v":1.50}`},
+		{"should keep one zero when number is below one", "v", "DECIMAL", sql.RawBytes("000.50"), `{"v":0.50}`},
+		{"should keep zero when number is zero", "v", "DECIMAL", sql.RawBytes("000"), `{"v":0}`},
+		{"should keep leading zeros when type is a string", "v", "VARCHAR", sql.RawBytes("007"), `{"v":"007"}`},
+		{"should escape column name when it has special characters", "a\"\n", "INT", sql.RawBytes("1"), `{"a\"\n":1}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			columns := []*sql.ColumnType{mockColumnType(test.columnName, test.columnType)}
+			output, err := Row2Json(columns, []sql.RawBytes{test.value})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if output != test.expected {
+				t.Errorf("Expected %s, but got %s", test.expected, output)
+			}
+			if !json.Valid([]byte(output)) {
+				t.Errorf("invalid JSON: %s", output)
+			}
+		})
+	}
+}
+
+func TestWriteRowJson(t *testing.T) {
+	columns := []*sql.ColumnType{mockColumnType("id", "INT")}
+
+	t.Run("should append rows when buffer is shared", func(t *testing.T) {
+		var buff bytes.Buffer
+		for _, value := range []string{"1", "2"} {
+			if err := WriteRowJson(&buff, columns, []sql.RawBytes{sql.RawBytes(value)}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		}
+		if expected := `{"id":1}{"id":2}`; buff.String() != expected {
+			t.Errorf("Expected %s, but got %s", expected, buff.String())
+		}
+	})
+
+	t.Run("should leave buffer unchanged when columns do not match values", func(t *testing.T) {
+		buff := bytes.NewBufferString("[")
+		if err := WriteRowJson(buff, columns, []sql.RawBytes{nil, nil}); err == nil {
+			t.Error("Expected error, but got nil")
+		}
+		if buff.String() != "[" {
+			t.Errorf("Expected unchanged buffer, but got %s", buff.String())
+		}
+	})
+
+	t.Run("should not allocate when buffer is reused", func(t *testing.T) {
+		var buff bytes.Buffer
+		columns := []*sql.ColumnType{mockColumnType("name_longer_than_the_32_byte_stack_buffer", "INT")}
+		values := []sql.RawBytes{sql.RawBytes("1")}
+		allocations := testing.AllocsPerRun(100, func() {
+			buff.Reset()
+			if err := WriteRowJson(&buff, columns, values); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+		if allocations != 0 {
+			t.Errorf("Expected 0 allocations, but got %v", allocations)
+		}
+	})
 }
 
 func mockSampleValue(t string) interface{} {
