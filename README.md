@@ -20,9 +20,10 @@ same output, a JSON array of objects, from the same table.
 
 ## Performance
 
-**`slicing` is the fastest and runs in constant memory, but it does not escape
-strings** (see [Limitations](#limitations)). `main` is the fastest approach that
-always produces valid JSON. `mapping` is the slowest and the most memory-hungry.
+**`slicing` is the fastest on large result sets and runs in constant memory.**
+`main` is slightly faster on 1,000 rows and makes the fewest allocations per
+query, but its memory grows with the result set. `mapping` is the slowest and the
+most memory-hungry.
 
 ### Whole program, 1,000,000 rows
 
@@ -31,9 +32,9 @@ The unmodified `example` program of each branch, output sent to `/dev/null`
 
 | Branch | Wall time | CPU time (user + sys) | Peak RSS |
 |---|---:|---:|---:|
-| `main` | 1.07 s | 1.55 s | 661 MiB |
-| `mapping` | 2.97 s | 3.96 s | 1336 MiB |
-| `slicing` | **0.73 s** | **0.77 s** | **13 MiB** |
+| `main` | 1.05 s | 1.43 s | 736 MiB |
+| `mapping` | 2.93 s | 3.95 s | 1221 MiB |
+| `slicing` | **0.80 s** | **0.85 s** | **14 MiB** |
 
 ### Query to JSON
 
@@ -42,19 +43,19 @@ Median of 8 runs.
 
 | Rows | Metric | `main` | `mapping` | `slicing` |
 |---:|---|---:|---:|---:|
-| 1 | time | 81.3 µs | 85.2 µs | 82.2 µs |
-| 1 | memory | **1.5 KiB** | 2.3 KiB | 6.2 KiB |
+| 1 | time | 80.8 µs | 85.8 µs | 83.8 µs |
+| 1 | memory | **1.5 KiB** | 2.3 KiB | 6.3 KiB |
 | 1 | allocations | **32** | 61 | 39 |
-| 1,000 | time | 0.94 ms | 2.96 ms | 0.93 ms |
-| 1,000 | memory | 501 KiB | 1105 KiB | **296 KiB** |
-| 1,000 | allocations | **4,042** | 32,568 | 5,528 |
-| 100,000 | time | 96.1 ms | 270.9 ms | **71.0 ms** |
-| 100,000 | memory | 127.1 MiB | 161.2 MiB | **28.9 MiB** |
+| 1,000 | time | **0.94 ms** | 2.93 ms | 1.01 ms |
+| 1,000 | memory | 499 KiB | 1115 KiB | **411 KiB** |
+| 1,000 | allocations | **4,042** | 32,569 | 5,528 |
+| 100,000 | time | 96.7 ms | 290.8 ms | **77.0 ms** |
+| 100,000 | memory | 127.1 MiB | 161.2 MiB | **40.5 MiB** |
 | 100,000 | allocations | **400,100** | 3,278,600 | 575,000 |
 
 Memory here is the total allocated per operation, not the peak.
-The time differences between `main` and `slicing` at 1 and 1,000 rows are not
-statistically significant.
+The time difference between `main` and `slicing` at 1 row is not statistically
+significant.
 
 ### Encoding a single row
 
@@ -62,9 +63,9 @@ One row already scanned, no database access. Median of 8 runs.
 
 | Branch | Function | Time | Memory | Allocations |
 |---|---|---:|---:|---:|
-| `main` | `AnyToJson` | 613 ns | 304 B | 3 |
-| `mapping` | `Row2Json` | 2404 ns | 1008 B | 28 |
-| `slicing` | `Row2Json` | **245 ns** | **288 B** | **2** |
+| `main` | `AnyToJson` | 617 ns | **304 B** | 3 |
+| `mapping` | `Row2Json` | 2368 ns | 1008 B | 28 |
+| `slicing` | `Row2Json` | **355 ns** | 432 B | **2** |
 
 ### Reading the results
 
@@ -72,14 +73,17 @@ One row already scanned, no database access. Median of 8 runs.
   the result slice and buffering the full JSON dominate its memory use.
 - `mapping` pays for a map, boxed values and sorted keys on every row: about
   33 allocations per row.
-- `slicing` makes slightly more allocations than `main` (about 6 per row), but
-  they are small and short-lived, so its peak memory does not grow with the
-  number of rows.
+- `slicing` makes more allocations than `main` (about 6 per row), but they are
+  small and short-lived, so its peak memory does not grow with the number of rows.
+- `slicing` escapes strings straight into the row buffer. Escaping through a
+  temporary buffer per value (`cda36c7`) cost 2 more allocations per row, and a
+  100,000-row query took 99 ms instead of 77 ms.
 - For a handful of rows the database round trip dominates and speed is not a
   reason to choose between the branches.
 
 ### Method
 
+- Commits: `main` `25c84d4`, `mapping` `c25ba56`, `slicing` `ecdf746`.
 - Intel Core i5-1135G7, Linux 7.3, Go 1.27.5, MariaDB 13.1.2 in a local container.
 - The table is the one created by `db/filldb.go`. `description` is always `NULL`.
 - Branches were run in turn, not one after another, to even out thermal and
@@ -97,15 +101,14 @@ One row already scanned, no database access. Median of 8 runs.
 |---|---|
 | `main` | Needs a Go struct for every query. Memory grows with the result set. An empty result is encoded as `null`, not `[]`. |
 | `mapping` | Any `[]byte` value that parses as a number becomes `float64`: the string `"007"` turns into `7`, long `DECIMAL` values lose precision, and the string `"NaN"` makes encoding fail. Keys are sorted, so column order is lost. Memory grows with the result set. |
-| `slicing` | Strings are **not escaped**: a quote, backslash or newline in the data gives invalid JSON and allows JSON injection. Empty strings become `null`. `UNSIGNED` integers are written as strings. The example exits with an error on an empty result set. |
+| `slicing` | Column names are not escaped, and bytes that are not valid UTF-8 (such as `BLOB` data) are written as they are. Empty strings become `null`. `UNSIGNED` integers are written as strings. The example exits with an error on an empty result set. |
 
 ## Which one to choose
 
 - **The schema is known and the result fits in memory:** `main`.
 - **The schema is dynamic and the result is small:** `mapping`, if its number
   conversion is acceptable.
-- **Large exports:** `slicing`, only after adding string escaping, or when the
-  data is known to contain no characters that need it.
+- **Large exports, or a dynamic schema where values must stay exact:** `slicing`.
 
 ## Getting started
 
