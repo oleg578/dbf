@@ -103,9 +103,44 @@ One row already scanned, no database access. Median of 8 runs.
 | `mapping` | Fails with an error when two columns have the same name, because a map keeps only one of them; use aliases in the query. `Row2Map` has no column order, `Row2Json` keeps it. Binary data and column types behave as in `slicing`. |
 | `slicing` | Bytes that are not valid UTF-8 are replaced with U+FFFD, as `encoding/json` does, so binary `BLOB` data does not survive; encode it in the query, for example with `TO_BASE64`. Column types are recognised by their MySQL names; numbers of other types are written as strings. |
 
+## Conclusions
+
+**How the result set is processed matters more than how it is encoded.** The
+largest memory saving came from not collecting rows, not from hand-written JSON.
+
+1. **Streaming decides memory use.** While `main` and `mapping` collected the whole
+   result set, 1,000,000 rows took 736 and 1209 MiB. Writing row by row, all three
+   need 13–14 MiB. Streaming has a price: `main` became 21% slower on 1,000 rows,
+   and an error halfway through leaves partial JSON already sent.
+2. **Flexibility is expensive when every row pays for it.** `mapping` is three to
+   four times slower, with about 34 allocations per row against 3–4. `slicing` does
+   not know the schema in advance either, yet it is the fastest. The cost comes from
+   maps, values boxed in `interface{}` and reflection, not from a dynamic schema.
+3. **Hand-written JSON gains less than it seems.** `slicing` is 16–18% faster than
+   `main` on 100,000 rows and more. In return, escaping, `NULL`, UTF-8 and
+   `UNSIGNED` numbers become your responsibility, and early versions got each of
+   them wrong.
+4. **Fast code has to be correct first.** `slicing` was fast partly because it did
+   not escape strings. The first version with escaping made a 100,000-row query 37%
+   slower; writing straight into a shared buffer won the time back.
+5. **Take types from the schema, do not guess them from values.** Guessing turned
+   the string `"007"` into `7` and cost `DECIMAL` values their precision. An
+   `interface{}` field in a struct is risky too: `main` wrote text as base64.
+6. **Test data can hide bugs.** In the test table `description` is always `NULL`,
+   and there are no control characters or `UNSIGNED` columns. The outputs of all
+   three branches matched while each of them had bugs.
+
+These results come from one machine, a local database, one table with 6 columns and
+no concurrent load. Over a network the relative difference is likely to be smaller,
+and wide tables or long texts may change the ratio.
+
 ## Which one to choose
 
-- **The schema is known:** `main`.
+Start with `main`, and move to another approach when the schema or a profiler gives
+a reason to.
+
+- **The schema is known:** `main`. It is the simplest, the compiler checks the types,
+  and its speed is close to the best.
 - **The schema is dynamic and rows have to be inspected or changed before
   encoding:** `mapping`, through `Row2Map`.
 - **The schema is dynamic with no processing in between, or speed matters most:**
@@ -115,9 +150,11 @@ One row already scanned, no database access. Median of 8 runs.
 
 Requirements: Go 1.27.5 or newer, and Docker or Podman with Compose.
 
-Start MariaDB on port 3307 and create the `dummy` table:
+Start MariaDB on port 3307 and create the `dummy` table. The `db` directory exists
+only in `main`; the running database works for all three branches:
 
 ```bash
+git switch main
 cd db
 docker compose -f mariadb-compose.yml up -d
 ```
@@ -136,8 +173,7 @@ cd ..
 go run ./example 1000 > out.json
 ```
 
-Switch branches to try another approach. The `db` directory exists only in
-`main`; the running database works for all three.
+Switch branches to try another approach:
 
 ```bash
 git switch slicing
