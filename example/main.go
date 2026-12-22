@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"dbf"
-	"encoding/json"
 	"fmt"
 	_ "github.com/go-sql-driver/mysql"
 	"log"
@@ -38,14 +38,14 @@ func main() {
 	if errRs != nil {
 		log.Fatalf("query: %v", errRs)
 	}
+	defer rs.Close()
 
-	// create result slice
-	outRows := make([]map[string]interface{}, 0, numbRows)
+	writer := bufio.NewWriter(os.Stdout)
 
 	startTime := time.Now()
 
-	// get columns list
-	columns, err := rs.Columns()
+	// get a columnTypes list
+	columns, err := rs.ColumnTypes()
 	if err != nil {
 		log.Fatalf("fault columns: %v", err)
 	}
@@ -56,29 +56,32 @@ func main() {
 	}
 	var counter int64
 
+	writer.WriteByte('[')
 	for rs.Next() {
-		counter++
 		if err := rs.Scan(valuePointers...); err != nil {
 			log.Fatalf("fault scan: %v", err)
 		}
-		rowMap, errMsg := dbf.Row2Map(columns, values)
-		if errMsg != nil {
-			log.Fatalf("fault row2json: %v", errMsg)
+		row, errRow := dbf.Row2Json(columns, values)
+		if errRow != nil {
+			log.Fatalf("fault row2json: %v", errRow)
 		}
-		outRows = append(outRows, rowMap)
+		if counter > 0 {
+			writer.WriteByte(',')
+		}
+		if _, err := writer.Write(row); err != nil {
+			log.Fatalf("fault write row: %v", err)
+		}
+		counter++
 	}
 	if err := rs.Err(); err != nil {
 		log.Fatalf("rows row: %v", err)
 	}
-
-	endTime := time.Now()
-
-	outData, errData := json.Marshal(outRows)
-	if errData != nil {
-		log.Fatalf("fault marshal: %v", errData)
+	writer.WriteByte(']')
+	if err := writer.Flush(); err != nil {
+		log.Fatalf("flush out error: %v", err)
 	}
 
-	_, _ = os.Stdout.Write(outData)
+	endTime := time.Now()
 
 	_, _ = os.Stderr.WriteString(
 		fmt.Sprintf("Elapsed time: %v ms, ", endTime.Sub(startTime).Milliseconds()))
