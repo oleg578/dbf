@@ -12,6 +12,8 @@ import (
 
 const (
 	DSN = "root:admin@tcp(127.0.0.1:3307)/test"
+	// testRowCount is the number of fixed rows; generated rows start right after them.
+	testRowCount = 3
 )
 
 func fillExampleTable() {
@@ -39,7 +41,7 @@ func fillExampleTable() {
 		log.Fatal(errStmt)
 	}
 	defer stmt.Close()
-	for i := 4; i <= 10_000_000; i++ {
+	for i := testRowCount + 1; i <= 1_000_000; i++ {
 		if ((i + 1) % 100_000) == 0 {
 			fmt.Printf("%v rows inserted\n", i+1)
 		}
@@ -91,6 +93,10 @@ func fillTestTable() {
 		log.Fatal(err)
 	}
 	defer con.Close()
+	// TRUNCATE is DDL and commits implicitly, so it must run before the transaction starts.
+	if _, err := con.ExecContext(ctx, "TRUNCATE TABLE `dummy`"); err != nil {
+		log.Fatal(err)
+	}
 	tx, errTx := con.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errTx != nil {
 		log.Fatal(errTx)
@@ -101,7 +107,7 @@ func fillTestTable() {
 		log.Fatal(errStmt)
 	}
 	defer stmt.Close()
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= testRowCount; i++ {
 		product := struct {
 			ID    int
 			Name  string
