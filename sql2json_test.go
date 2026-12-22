@@ -1,7 +1,10 @@
 package dbf
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"github.com/DATA-DOG/go-sqlmock"
 	"log"
 	"reflect"
@@ -119,38 +122,46 @@ func BenchmarkRow2Json(b *testing.B) {
 	}
 }
 
-func TestEscape(t *testing.T) {
+func TestWriteEscaped(t *testing.T) {
 	tests := []struct {
 		name     string
-		input    []byte
-		expected []byte
+		input    string
+		expected string
 	}{
-		{
-			name:     "Normal string no escape",
-			input:    []byte("Hello World"),
-			expected: []byte("Hello World"),
-		},
-		{
-			name:     "String with escape sequences",
-			input:    []byte{'T', 'e', 's', 't', '\n', '\t', '\r', '\b', '\f', '"', '\\'},
-			expected: []byte{'T', 'e', 's', 't', '\\', '\n', '\\', '\t', '\\', '\r', '\\', '\b', '\\', '\f', '\\', '"', '\\', '\\'},
-		},
-		{
-			name:     "String with Unicode characters",
-			input:    []byte("Hello 世界"),
-			expected: []byte("Hello 世界"),
-		},
-		{
-			name:     "String with emojis",
-			input:    []byte("Hello 👋🏾 🌏"),
-			expected: []byte("Hello 👋🏾 🌏"),
-		},
+		{"should keep text when nothing needs escaping", "Hello World", `Hello World`},
+		{"should write nothing when input is empty", "", ``},
+		{"should keep multibyte characters when input is UTF-8", "Hello 世界 👋🏾", `Hello 世界 👋🏾`},
+		{"should use short escapes when they exist", "Test\n\t\r\b\f\"\\/", `Test\n\t\r\b\f\"\\\/`},
+		{"should write four hex digits when control character has no short escape", "a\x00b\x01c\x1fd\x7f", `a\u0000b\u0001c\u001fd\u007f`},
+		{"should escape both ends when special characters surround text", "\"a\"", `\"a\"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			output := escape(test.input)
-			if !reflect.DeepEqual(output, test.expected) {
-				t.Errorf("Expected %s, but got %s", test.expected, output)
+			var buff bytes.Buffer
+			writeEscaped(&buff, []byte(test.input))
+			if buff.String() != test.expected {
+				t.Errorf("Expected %s, but got %s", test.expected, buff.String())
+			}
+		})
+	}
+}
+
+func TestRow2JsonRoundTrip(t *testing.T) {
+	columns := []*sql.ColumnType{mockColumnType("text", "VARCHAR")}
+	for b := 0; b < 128; b++ {
+		t.Run(fmt.Sprintf("should restore value when it contains byte 0x%02x", b), func(t *testing.T) {
+			// "b" follows the byte so that a shortened \u escape would absorb it.
+			value := "a" + string(rune(b)) + "b"
+			output, err := Row2Json(columns, []sql.RawBytes{[]byte(value)})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var decoded map[string]string
+			if err := json.Unmarshal([]byte(output), &decoded); err != nil {
+				t.Fatalf("invalid JSON %q: %v", output, err)
+			}
+			if decoded["text"] != value {
+				t.Errorf("Expected %q, but got %q", value, decoded["text"])
 			}
 		})
 	}
@@ -219,11 +230,14 @@ func mockColumnType(colName string, colType string) *sql.ColumnType {
 	return columns[0]
 }
 
-func BenchmarkEscape(b *testing.B) {
+func BenchmarkWriteEscaped(b *testing.B) {
+	var buff bytes.Buffer
+	value := []byte("Hello World")
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		escape([]byte("Hello World"))
+		buff.Reset()
+		writeEscaped(&buff, value)
 	}
 }
 

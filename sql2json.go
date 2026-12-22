@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
-	"strconv"
 )
 
 func isDigit(c *sql.ColumnType) bool {
@@ -60,26 +59,39 @@ func isNum(c *sql.ColumnType) bool {
 	return false
 }
 
-func escape(in []byte) []byte {
-	var out bytes.Buffer
-	for _, b := range in {
+const hexDigits = "0123456789abcdef"
+
+// writeEscaped writes value to buff as the content of a JSON string, without the quotes.
+// Bytes that need no escaping are copied in whole runs.
+func writeEscaped(buff *bytes.Buffer, value []byte) {
+	start := 0
+	for i, b := range value {
+		if b >= 0x20 && b != '"' && b != '\\' && b != '/' && b != 0x7f {
+			continue
+		}
+		buff.Write(value[start:i])
+		start = i + 1
+		buff.WriteByte('\\')
 		switch b {
-		case '\n', '\r', '\t', '\b', '\f', '\\', '"':
-			out.WriteByte('\\')
-			out.WriteByte(b)
-		case '/':
-			out.WriteByte('\\')
-			out.WriteByte(b)
+		case '"', '\\', '/':
+			buff.WriteByte(b)
+		case '\n':
+			buff.WriteByte('n')
+		case '\r':
+			buff.WriteByte('r')
+		case '\t':
+			buff.WriteByte('t')
+		case '\b':
+			buff.WriteByte('b')
+		case '\f':
+			buff.WriteByte('f')
 		default:
-			if b < 32 || b == 127 {
-				out.WriteString(`\u00`)
-				out.WriteString(strconv.FormatInt(int64(b), 16))
-			} else {
-				out.WriteByte(b)
-			}
+			buff.WriteString("u00")
+			buff.WriteByte(hexDigits[b>>4])
+			buff.WriteByte(hexDigits[b&0xf])
 		}
 	}
-	return out.Bytes()
+	buff.Write(value[start:])
 }
 
 func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) {
@@ -96,7 +108,7 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		estimatedSize += len(columns[i].Name()) + len(val) + 6 // 6 is an overhead for JSON syntax
 	}
 	var buff bytes.Buffer
-	buff.Grow(estimatedSize*2) // double the estimated size to reduce reallocations and have enough buffer space for escaped characters
+	buff.Grow(estimatedSize * 2) // double the estimated size to reduce reallocations and have enough buffer space for escaped characters
 
 	buff.WriteByte('{')
 	for i, val := range values {
@@ -106,7 +118,7 @@ func Row2Json(columns []*sql.ColumnType, values []sql.RawBytes) (string, error) 
 		if len(val) > 0 {
 			if !isDigit(columns[i]) {
 				buff.WriteByte('"')
-				buff.Write(escape(val))
+				writeEscaped(&buff, val)
 				buff.WriteByte('"')
 			} else {
 				buff.Write(val)
