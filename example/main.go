@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,7 +22,6 @@ func main() {
 		os.Exit(1)
 	}
 	numbRows, _ := strconv.ParseInt(os.Args[1], 10, 64)
-	var result []Dummy
 	db, err := sql.Open("mysql", DSN)
 	if err != nil {
 		log.Fatal(err)
@@ -42,9 +43,17 @@ func main() {
 	}
 	defer rs.Close()
 
+	writer := bufio.NewWriter(os.Stdout)
+
 	startTime := time.Now()
+
+	var counter int64
+	var dmy Dummy        // reused for every row, Scan overwrites all fields
+	var row bytes.Buffer // reused for every row
+	encoder := json.NewEncoder(&row)
+
+	writer.WriteByte('[')
 	for rs.Next() {
-		var dmy = Dummy{}
 		if err := rs.Scan(
 			&dmy.ID,
 			&dmy.Product,
@@ -52,26 +61,32 @@ func main() {
 			&dmy.Price,
 			&dmy.Qty,
 			&dmy.Date); err != nil {
-			panic(err)
+			log.Fatalf("fault scan: %v", err)
 		}
-		result = append(result, dmy)
+		row.Reset()
+		if counter > 0 {
+			row.WriteByte(',')
+		}
+		if err := encoder.Encode(&dmy); err != nil {
+			log.Fatalf("fault encode: %v", err)
+		}
+		row.Truncate(row.Len() - 1) // Encode ends every value with a newline
+		if _, err := writer.Write(row.Bytes()); err != nil {
+			log.Fatalf("fault write row: %v", err)
+		}
+		counter++
 	}
 	if err := rs.Err(); err != nil {
-		panic(err)
+		log.Fatalf("rows row: %v", err)
 	}
-	msg, errRTJ := json.Marshal(result)
-	if errRTJ != nil {
-		panic(errRTJ)
+	writer.WriteByte(']')
+	if err := writer.Flush(); err != nil {
+		log.Fatalf("flush out error: %v", err)
 	}
 
 	endTime := time.Now()
 
-	_, errOut := os.Stdout.Write(msg)
-	if errOut != nil {
-		panic(errOut)
-	}
 	_, _ = os.Stderr.WriteString(fmt.Sprintf("Elapsed time: %v ms, ", endTime.Sub(startTime).Milliseconds()))
 	_, _ = os.Stderr.WriteString(printMemUsage())
-	_, _ = os.Stderr.WriteString(fmt.Sprintf("%d records read\n", len(result)))
-
+	_, _ = os.Stderr.WriteString(fmt.Sprintf("%d records read\n", counter))
 }

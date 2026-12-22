@@ -17,7 +17,7 @@ func TestMarshal(t *testing.T) {
 			d: Dummy{
 				ID:          123,
 				Product:     "Product test",
-				Description: "This is a product",
+				Description: new("This is a product"),
 				Price:       1500.0,
 				Qty:         100,
 				Date:        "2024-12-25",
@@ -32,16 +32,9 @@ func TestMarshal(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "Description as complex object",
-			d: Dummy{
-				ID:          456,
-				Product:     "Complex product",
-				Description: map[string]string{"key": "value"},
-				Price:       2000.0,
-				Qty:         50,
-				Date:        "2025-01-01",
-			},
-			want:    []byte(`{"id":456,"product":"Complex product","description":{"key":"value"},"price":2000,"qty":50,"date":"2025-01-01"}`),
+			name:    "should write empty string when description is empty",
+			d:       Dummy{Description: new("")},
+			want:    []byte(`{"id":0,"product":"","description":"","price":0,"qty":0,"date":""}`),
 			wantErr: false,
 		},
 	}
@@ -64,7 +57,7 @@ func BenchmarkMarshal(b *testing.B) {
 	d := Dummy{
 		ID:          123,
 		Product:     "Product test",
-		Description: "This is a product",
+		Description: new("This is a product"),
 		Price:       1500.0,
 		Qty:         100,
 		Date:        "2024-12-25",
