@@ -5,7 +5,6 @@ services:
     ports:
       - '3307:3306'
     volumes:
-      - ~/.local/run:/run/mysqld
       - mariadb-data:/var/lib/mysql
       - ./dummy.sql:/docker-entrypoint-initdb.d/dummy.sql:ro,Z
     environment:
