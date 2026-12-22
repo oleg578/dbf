@@ -6,7 +6,12 @@ services:
       - '3307:3306'
     volumes:
       - ~/.local/run:/run/mysqld
+      - mariadb-data:/var/lib/mysql
+      - ./dummy.sql:/docker-entrypoint-initdb.d/dummy.sql:ro,Z
     environment:
       MYSQL_ROOT_PASSWORD: 'admin'
       MYSQL_ROOT_HOST: '%'
       MYSQL_DATABASE: 'test'
+
+volumes:
+  mariadb-data:
